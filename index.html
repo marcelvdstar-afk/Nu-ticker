@@ -5,23 +5,24 @@
 <title>NU.nl nieuwsticker</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
-  :root { --bg:#0b2a4a; --accent:#e8001c; --text:#fff; --speed:120s; }
-  html,body { margin:0; height:100%; background:transparent; font-family:"Segoe UI", Arial, sans-serif; }
+  /* Kleuren: donkerblauw #0b2a4a, rood #e8001c, wit. Geen CSS-variabelen i.v.m. oudere spelers. */
+  html,body { margin:0; height:100%; background:#0b2a4a; font-family:"Segoe UI", Roboto, Arial, sans-serif; }
   /* De ticker vult het hele venster: in iiSignage bepaalt de zone dus hoogte en breedte.
      Tekstgrootte schaalt mee met de hoogte van de zone. */
   html { font-size:45vh; }
-  .ticker { position:fixed; inset:0; display:flex; background:var(--bg); color:var(--text); overflow:hidden; }
-  .label { flex:0 0 auto; background:var(--accent); font-weight:700; font-size:1rem; padding:0 .6em; display:flex; align-items:center; gap:.4em; z-index:2; letter-spacing:.02em; }
-  .label .time { font-weight:400; opacity:.85; font-size:.9em; font-variant-numeric:tabular-nums; }
-  .track { flex:1; position:relative; overflow:hidden; }
-  .items { position:absolute; white-space:nowrap; display:flex; align-items:center; height:100%; animation:scroll var(--speed) linear infinite; }
-  .ticker:hover .items { animation-play-state:paused; }
-  .items a { color:var(--text); text-decoration:none; font-size:1rem; padding:0 1.2em; position:relative; }
-  .items a:hover, .items a:focus-visible { text-decoration:underline; outline:none; }
-  .items a::after { content:"•"; position:absolute; right:-.15em; color:var(--accent); }
-  .msg { font-size:.7rem; padding:0 1em; display:flex; align-items:center; opacity:.8; }
+  .ticker { position:fixed; top:0; right:0; bottom:0; left:0; display:-webkit-box; display:-webkit-flex; display:flex; background:#0b2a4a; color:#fff; overflow:hidden; }
+  .label { -webkit-flex:0 0 auto; flex:0 0 auto; background:#e8001c; font-weight:700; font-size:1rem; padding:0 .6em; display:-webkit-box; display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; z-index:2; position:relative; }
+  .label .time { font-weight:400; opacity:.85; font-size:.9em; margin-left:.4em; }
+  .track { -webkit-flex:1; flex:1; position:relative; overflow:hidden; }
+  .items { position:absolute; top:0; left:0; white-space:nowrap; display:-webkit-box; display:-webkit-flex; display:flex; -webkit-align-items:center; align-items:center; height:100%;
+           -webkit-animation:scroll 120s linear infinite; animation:scroll 120s linear infinite; }
+  .ticker:hover .items { -webkit-animation-play-state:paused; animation-play-state:paused; }
+  @-webkit-keyframes scroll { from { -webkit-transform:translateX(0); } to { -webkit-transform:translateX(-50%); } }
+  .items a { color:#fff; text-decoration:none; font-size:1rem; padding:0 1.2em; position:relative; }
+  .items a:hover { text-decoration:underline; }
+  .items a:after { content:"\2022"; position:absolute; right:-.15em; color:#e8001c; }
+  .msg { font-size:.7rem; padding:0 1em; opacity:.8; }
   @keyframes scroll { from { transform:translateX(0); } to { transform:translateX(-50%); } }
-  @media (prefers-reduced-motion: reduce) { .items { animation-duration:calc(var(--speed) * 2); } }
 </style>
 </head>
 <body>
@@ -31,51 +32,65 @@
 </div>
 
 <script>
-const FEED = "https://www.nu.nl/rss";
-const REFRESH_MIN = 5;
+// Bewust ouderwets JavaScript (ES5), zodat het ook op oudere signage-spelers werkt.
+var FEED = "https://www.nu.nl/rss";
+var REFRESH_MIN = 5;
+var loaded = false;
 
 // nu.nl staat geen directe browser-aanvragen toe (CORS), dus via rss2json.com (gratis, ondersteunt CORS).
-async function getItems() {
-  const url = "https://api.rss2json.com/v1/api.json?rss_url=" + encodeURIComponent(FEED);
-  const r = await fetch(url, { cache: "no-store" });
-  if (!r.ok) throw new Error("HTTP " + r.status);
-  const j = await r.json();
-  if (j.status !== "ok" || !j.items?.length) throw new Error(j.message || "lege feed");
-  return j.items.map(i => ({ title: (i.title || "").trim(), link: i.link || "" }));
+function getItems(ok, fail) {
+  var url = "https://api.rss2json.com/v1/api.json?rss_url=" + encodeURIComponent(FEED) + "&_=" + new Date().getTime();
+  var x = new XMLHttpRequest();
+  x.open("GET", url, true);
+  x.timeout = 30000;
+  x.onload = function () {
+    try {
+      if (x.status !== 200) throw new Error("HTTP " + x.status);
+      var j = JSON.parse(x.responseText);
+      if (j.status !== "ok" || !j.items || !j.items.length) throw new Error("lege feed");
+      var items = [];
+      for (var i = 0; i < j.items.length; i++) {
+        items.push({ title: String(j.items[i].title || "").replace(/^\s+|\s+$/g, ""), link: j.items[i].link || "" });
+      }
+      ok(items);
+    } catch (e) { fail(e); }
+  };
+  x.onerror = x.ontimeout = function () { fail(new Error("netwerk")); };
+  x.send();
 }
 
 function render(items) {
-  const box = document.getElementById("items");
-  box.replaceChildren();
-  for (let i = 0; i < 2; i++) {            // twee keer, zodat het scrollen naadloos doorloopt
-    for (const { title, link } of items) {
-      const a = document.createElement("a");
-      a.href = link.startsWith("https://") ? link : "https://www.nu.nl/";
+  var box = document.getElementById("items");
+  box.innerHTML = "";
+  for (var round = 0; round < 2; round++) {   // twee keer, zodat het scrollen naadloos doorloopt
+    for (var i = 0; i < items.length; i++) {
+      var a = document.createElement("a");
+      a.href = items[i].link.indexOf("https://") === 0 ? items[i].link : "https://www.nu.nl/";
       a.target = "_blank"; a.rel = "noopener";
-      a.textContent = title;
-      if (i === 1) a.setAttribute("aria-hidden", "true"), a.tabIndex = -1;
+      a.textContent = items[i].title;
+      if (round === 1) { a.setAttribute("aria-hidden", "true"); a.tabIndex = -1; }
       box.appendChild(a);
     }
   }
-  requestAnimationFrame(() => {            // snelheid: ca. 4 x de teksthoogte per seconde
-    const pxPerSec = 4 * parseFloat(getComputedStyle(box.firstChild).fontSize);
-    const secs = Math.max(30, box.scrollWidth / 2 / pxPerSec);
-    document.documentElement.style.setProperty("--speed", secs + "s");
+  setTimeout(function () {                    // snelheid: ca. 4 x de teksthoogte per seconde
+    var pxPerSec = 4 * parseFloat(window.getComputedStyle(box.firstChild).fontSize);
+    var secs = Math.max(30, box.scrollWidth / 2 / pxPerSec) + "s";
+    box.style.webkitAnimationDuration = secs;
+    box.style.animationDuration = secs;
+  }, 50);
+}
+
+function load() {
+  getItems(function (items) { render(items); loaded = true; }, function () {
+    if (!loaded) document.getElementById("items").innerHTML =
+      '<span class="msg">Nieuws kon niet worden geladen. Nieuwe poging over ' + REFRESH_MIN + ' minuten.</span>';
   });
 }
 
-let loaded = false;
-async function load() {
-  try { render(await getItems()); loaded = true; }
-  catch (e) {
-    if (!loaded) document.getElementById("items").innerHTML =
-      '<span class="msg">Nieuws kon niet worden geladen. Nieuwe poging over ' + REFRESH_MIN + ' minuten.</span>';
-  }
-}
-
 function tick() {
-  document.getElementById("clock").textContent =
-    new Date().toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+  var d = new Date();
+  var h = d.getHours(), m = d.getMinutes();
+  document.getElementById("clock").textContent = (h < 10 ? "0" : "") + h + ":" + (m < 10 ? "0" : "") + m;
 }
 
 load(); tick();
