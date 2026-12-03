@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<title>NU.nl nieuwsticker</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0b2a4a; --accent:#e8001c; --text:#fff; --speed:120s; }
+  html,body { margin:0; height:100%; background:transparent; font-family:"Segoe UI", Arial, sans-serif; }
+  /* De ticker vult het hele venster: in iiSignage bepaalt de zone dus hoogte en breedte.
+     Tekstgrootte schaalt mee met de hoogte van de zone. */
+  html { font-size:45vh; }
+  .ticker { position:fixed; inset:0; display:flex; background:var(--bg); color:var(--text); overflow:hidden; }
+  .label { flex:0 0 auto; background:var(--accent); font-weight:700; font-size:1rem; padding:0 .6em; display:flex; align-items:center; gap:.4em; z-index:2; letter-spacing:.02em; }
+  .label .time { font-weight:400; opacity:.85; font-size:.9em; font-variant-numeric:tabular-nums; }
+  .track { flex:1; position:relative; overflow:hidden; }
+  .items { position:absolute; white-space:nowrap; display:flex; align-items:center; height:100%; animation:scroll var(--speed) linear infinite; }
+  .ticker:hover .items { animation-play-state:paused; }
+  .items a { color:var(--text); text-decoration:none; font-size:1rem; padding:0 1.2em; position:relative; }
+  .items a:hover, .items a:focus-visible { text-decoration:underline; outline:none; }
+  .items a::after { content:"•"; position:absolute; right:-.15em; color:var(--accent); }
+  .msg { font-size:.7rem; padding:0 1em; display:flex; align-items:center; opacity:.8; }
+  @keyframes scroll { from { transform:translateX(0); } to { transform:translateX(-50%); } }
+  @media (prefers-reduced-motion: reduce) { .items { animation-duration:calc(var(--speed) * 2); } }
+</style>
+</head>
+<body>
+<div class="ticker" role="marquee" aria-label="Nieuws van NU.nl">
+  <div class="label">NU.nl <span class="time" id="clock"></span></div>
+  <div class="track"><div class="items" id="items"><span class="msg">Nieuws laden…</span></div></div>
+</div>
+
+<script>
+const FEED = "https://www.nu.nl/rss";
+const REFRESH_MIN = 5;
+
+// nu.nl staat geen directe browser-aanvragen toe (CORS), dus via rss2json.com (gratis, ondersteunt CORS).
+async function getItems() {
+  const url = "https://api.rss2json.com/v1/api.json?rss_url=" + encodeURIComponent(FEED);
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) throw new Error("HTTP " + r.status);
+  const j = await r.json();
+  if (j.status !== "ok" || !j.items?.length) throw new Error(j.message || "lege feed");
+  return j.items.map(i => ({ title: (i.title || "").trim(), link: i.link || "" }));
+}
+
+function render(items) {
+  const box = document.getElementById("items");
+  box.replaceChildren();
+  for (let i = 0; i < 2; i++) {            // twee keer, zodat het scrollen naadloos doorloopt
+    for (const { title, link } of items) {
+      const a = document.createElement("a");
+      a.href = link.startsWith("https://") ? link : "https://www.nu.nl/";
+      a.target = "_blank"; a.rel = "noopener";
+      a.textContent = title;
+      if (i === 1) a.setAttribute("aria-hidden", "true"), a.tabIndex = -1;
+      box.appendChild(a);
+    }
+  }
+  requestAnimationFrame(() => {            // snelheid: ca. 4 x de teksthoogte per seconde
+    const pxPerSec = 4 * parseFloat(getComputedStyle(box.firstChild).fontSize);
+    const secs = Math.max(30, box.scrollWidth / 2 / pxPerSec);
+    document.documentElement.style.setProperty("--speed", secs + "s");
+  });
+}
+
+let loaded = false;
+async function load() {
+  try { render(await getItems()); loaded = true; }
+  catch (e) {
+    if (!loaded) document.getElementById("items").innerHTML =
+      '<span class="msg">Nieuws kon niet worden geladen. Nieuwe poging over ' + REFRESH_MIN + ' minuten.</span>';
+  }
+}
+
+function tick() {
+  document.getElementById("clock").textContent =
+    new Date().toLocaleTimeString("nl-NL", { hour: "2-digit", minute: "2-digit" });
+}
+
+load(); tick();
+setInterval(load, REFRESH_MIN * 60 * 1000);
+setInterval(tick, 10 * 1000);
+</script>
+</body>
+</html>
